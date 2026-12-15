@@ -355,12 +355,19 @@ def _kv_splits_heuristic(
         return 1
     if num_cu is None:
         num_cu = get_cu_num()
-    target_wg = max(1, int(target_wg_per_cu * num_cu))
     base_ctas = max(1, T * kv_heads)
+    if num_cu == 80 and get_gfx_runtime() == "gfx942" and T > 16 and topk >= 1024:
+        # MI308X (80 CU) decode/verify sweet spot: keep grid >= 640 so
+        # _kernel_config selects num_warps=2 and fills all 80 CUs across splits.
+        if base_ctas <= 64:
+            return min(16, max_kv_splits)
+        if base_ctas <= 512:
+            return min(8, max_kv_splits)
+        return min(4, max_kv_splits)
+    target_wg = max(1, int(target_wg_per_cu * num_cu))
     if base_ctas >= target_wg:
         return 1
     return _prev_pow2(min(target_wg // base_ctas, max_kv_splits))
-
 
 def _kernel_config(
     T: int,
@@ -2293,7 +2300,6 @@ def _qsa_sparse_paged_gqa_kernel(
             + dim_offsets[:, None] * stride_k_dim,
             mask=(dim_offsets[:, None] < HEAD_DIM) & valid[None, :],
             other=0.0,
-            cache_modifier=".cg",
         )
         values = tl.load(
             v_cache_ptr
@@ -2303,9 +2309,7 @@ def _qsa_sparse_paged_gqa_kernel(
             + dim_offsets[None, :] * stride_v_dim,
             mask=valid[:, None] & (dim_offsets[None, :] < HEAD_DIM),
             other=0.0,
-            cache_modifier=".cg",
         )
-
         if KV_FP8:
             scale_offset = (
                 safe_physical_page * stride_scale_page
