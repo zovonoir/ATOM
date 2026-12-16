@@ -1881,7 +1881,7 @@ def replayssm_gated_delta_rule(
         and 1 < max_query_len <= 4
         and K == 128
         and V == 128
-        and N * HV >= 256
+        and N * HV >= 128
     ):
         BH = max(16, triton.next_power_of_2(cap - max_query_len))
         _replayssm_factorized_t4_fwd_kernel[(1, N * HV)](
